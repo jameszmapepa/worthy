@@ -115,7 +115,7 @@ func (m Model) renderError() string {
 	var se *github.ServerError
 	if errors.As(m.err, &se) {
 		b.WriteString("\n\n")
-		b.WriteString(mutedStyle.Render("Transient GitHub error; worthy already retried twice."))
+		b.WriteString(mutedStyle.Render("Transient GitHub error."))
 	}
 	if isRateLimit(m.err) {
 		b.WriteString("\n\n")

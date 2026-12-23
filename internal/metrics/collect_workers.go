@@ -100,7 +100,7 @@ func collectCommunity(gctx context.Context, c *github.Client, owner, repo string
 		return e
 	})
 	if err != nil {
-		if isContextError(err) {
+		if isCancelled(err) {
 			return err
 		}
 		out.partial = "community_profile"
@@ -123,7 +123,7 @@ func collectContributors(gctx context.Context, c *github.Client, owner, repo str
 		return e
 	})
 	if err != nil {
-		if isContextError(err) {
+		if isCancelled(err) {
 			return err
 		}
 		out.partial = "contributor_stats"
@@ -142,7 +142,7 @@ func collectCommits(gctx context.Context, c *github.Client, owner, repo string, 
 		weeks = w
 		return e
 	})
-	if statsErr != nil && isContextError(statsErr) {
+	if statsErr != nil && isCancelled(statsErr) {
 		return statsErr
 	}
 	if statsErr == nil && len(weeks) > 0 {
@@ -161,7 +161,7 @@ func collectCommits(gctx context.Context, c *github.Client, owner, repo string, 
 		return e
 	})
 	if fbErr != nil {
-		if isContextError(fbErr) {
+		if isCancelled(fbErr) {
 			return fbErr
 		}
 		out.partial = "commit_activity"
@@ -185,7 +185,7 @@ func collectNewcomerLabels(gctx context.Context, c *github.Client, owner, repo s
 		return e
 	})
 	if openErr != nil {
-		if isContextError(openErr) {
+		if isCancelled(openErr) {
 			return openErr
 		}
 		out.partial = "newcomer_labels"
@@ -199,7 +199,7 @@ func collectNewcomerLabels(gctx context.Context, c *github.Client, owner, repo s
 		return e
 	})
 	if availErr != nil {
-		if isContextError(availErr) {
+		if isCancelled(availErr) {
 			return availErr
 		}
 
@@ -226,7 +226,7 @@ func collectLanguages(gctx context.Context, c *github.Client, owner, repo string
 		return e
 	})
 	if err != nil {
-		if isContextError(err) {
+		if isCancelled(err) {
 			return err
 		}
 		out.partial = "languages"
@@ -249,7 +249,7 @@ func collectReleases(gctx context.Context, c *github.Client, owner, repo string,
 		return e
 	})
 	if err != nil {
-		if isContextError(err) {
+		if isCancelled(err) {
 			return err
 		}
 		out.partial = "releases"
@@ -267,7 +267,7 @@ func collectWorkflows(gctx context.Context, c *github.Client, owner, repo string
 		return e
 	})
 	if err != nil {
-		if isContextError(err) {
+		if isCancelled(err) {
 			return err
 		}
 		out.partial = "workflows"
@@ -294,7 +294,7 @@ func collectClosedPulls(gctx context.Context, c *github.Client, owner, repo stri
 		return e
 	})
 	if err != nil {
-		if isContextError(err) {
+		if isCancelled(err) {
 			return err
 		}
 		out.partial = "closed_pulls"
@@ -312,17 +312,20 @@ func collectTTFR(gctx context.Context, c *github.Client, owner, repo string, sem
 		return e
 	})
 	if err != nil {
-		if isContextError(err) {
+		if isCancelled(err) {
 			return err
 		}
 		out.partial = "issue_ttfr"
 		return nil
 	}
-	median, err := medianTTFR(gctx, c, owner, repo, sem, issues)
+	median, complete, err := medianTTFR(gctx, c, owner, repo, sem, issues)
 	if err != nil {
 		return err
 	}
 	out.median = median
+	if !complete {
+		out.partial = "issue_ttfr"
+	}
 
 	out.recentIssuesClosed, out.recentIssuesOpen = issueCreationCohort(issues, now)
 	return nil
@@ -336,7 +339,7 @@ func collectPRCohort(gctx context.Context, c *github.Client, owner, repo string,
 		return e
 	})
 	if err != nil {
-		if isContextError(err) {
+		if isCancelled(err) {
 			return err
 		}
 		out.partial = "pr_cohort"
@@ -389,7 +392,7 @@ func collectOpenPulls(gctx context.Context, c *github.Client, owner, repo string
 		return e
 	})
 	if err != nil {
-		if isContextError(err) {
+		if isCancelled(err) {
 			return err
 		}
 		out.partial = "open_pulls"

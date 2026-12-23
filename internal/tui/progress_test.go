@@ -102,7 +102,7 @@ func TestServerErrorViewExplainsRetry(t *testing.T) {
 	m.state = stateErrored
 	m.err = &github.ServerError{Status: 504, Endpoint: "/repos/a/b"}
 	out := m.render()
-	if !strings.Contains(out, "504 Gateway Timeout") || !strings.Contains(out, "retried twice") {
+	if !strings.Contains(out, "504 Gateway Timeout") || !strings.Contains(out, "Transient GitHub error") {
 		t.Errorf("server error view:\n%s", out)
 	}
 }

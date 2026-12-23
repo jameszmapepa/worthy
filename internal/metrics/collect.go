@@ -194,6 +194,11 @@ func appendPartial(raw *score.RawMetrics, marker string) {
 	}
 }
 
-func isContextError(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+func isCancelled(err error) bool {
+	return errors.Is(err, context.Canceled)
+}
+
+func isUnread(err error) bool {
+	var notFound *github.NotFoundError
+	return err != nil && !errors.As(err, &notFound)
 }
