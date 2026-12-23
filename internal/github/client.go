@@ -36,7 +36,8 @@ func (e *RateLimitError) Error() string {
 		e.Limit, e.Endpoint, wait, e.Reset.Format(time.Kitchen))
 }
 
-// ServerError is returned when GitHub answers 5xx after the retries are spent.
+// ServerError is returned when GitHub answers 5xx and the retries are spent or
+// another one would leave too little of the context's deadline for later calls.
 type ServerError struct {
 	Status   int
 	Endpoint string
@@ -47,7 +48,10 @@ func (e *ServerError) Error() string {
 		e.Endpoint, e.Status, http.StatusText(e.Status))
 }
 
-const serverErrorRetries = 2
+const (
+	serverErrorRetries = 2
+	retryBudgetFactor  = 2
+)
 
 // NotFoundError is returned for a 404 response.
 type NotFoundError struct{ Endpoint string }
@@ -145,7 +149,7 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 
 func (c *Client) getWithHeader(ctx context.Context, path string, out any) (http.Header, error) {
 	for attempt := 0; ; attempt++ {
-		header, body, status, err := c.doGet(ctx, path, "application/vnd.github+json")
+		header, body, status, err := c.getRetrying(ctx, path, "application/vnd.github+json")
 		if err != nil {
 			return nil, err
 		}
@@ -178,15 +182,6 @@ func (c *Client) getWithHeader(ctx context.Context, path string, out any) (http.
 		case isRateLimited(status, header):
 			return nil, rateLimitError(header, path)
 
-		case status >= http.StatusInternalServerError:
-			if attempt >= serverErrorRetries {
-				return nil, &ServerError{Status: status, Endpoint: path}
-			}
-			if err := sleep(ctx, c.retryWait); err != nil {
-				return nil, err
-			}
-			continue
-
 		default:
 			return nil, fmt.Errorf("github %s returned %d: %s", path, status, snippet(body))
 		}
@@ -194,30 +189,42 @@ func (c *Client) getWithHeader(ctx context.Context, path string, out any) (http.
 }
 
 func (c *Client) getRaw(ctx context.Context, path string) ([]byte, error) {
+	header, body, status, err := c.getRetrying(ctx, path, "application/vnd.github.raw+json")
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case status == http.StatusOK:
+		return body, nil
+	case status == http.StatusNotFound:
+		return nil, &NotFoundError{Endpoint: path}
+	case isRateLimited(status, header):
+		return nil, rateLimitError(header, path)
+	default:
+		return nil, fmt.Errorf("github %s returned %d: %s", path, status, snippet(body))
+	}
+}
+
+func (c *Client) getRetrying(ctx context.Context, path, accept string) (http.Header, []byte, int, error) {
 	for attempt := 0; ; attempt++ {
-		header, body, status, err := c.doGet(ctx, path, "application/vnd.github.raw+json")
-		if err != nil {
-			return nil, err
+		start := time.Now()
+		header, body, status, err := c.doGet(ctx, path, accept)
+		if err != nil || status < http.StatusInternalServerError {
+			return header, body, status, err
 		}
-		switch {
-		case status == http.StatusOK:
-			return body, nil
-		case status == http.StatusNotFound:
-			return nil, &NotFoundError{Endpoint: path}
-		case isRateLimited(status, header):
-			return nil, rateLimitError(header, path)
-		case status >= http.StatusInternalServerError:
-			if attempt >= serverErrorRetries {
-				return nil, &ServerError{Status: status, Endpoint: path}
-			}
-			if err := sleep(ctx, c.retryWait); err != nil {
-				return nil, err
-			}
-			continue
-		default:
-			return nil, fmt.Errorf("github %s returned %d: %s", path, status, snippet(body))
+		retryCost := c.retryWait + time.Since(start)
+		if attempt >= serverErrorRetries || !canAfford(ctx, retryCost) {
+			return nil, nil, 0, &ServerError{Status: status, Endpoint: path}
+		}
+		if err := sleep(ctx, c.retryWait); err != nil {
+			return nil, nil, 0, err
 		}
 	}
+}
+
+func canAfford(ctx context.Context, retryCost time.Duration) bool {
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) >= retryBudgetFactor*retryCost
 }
 
 func (c *Client) doGet(ctx context.Context, path, accept string) (http.Header, []byte, int, error) {

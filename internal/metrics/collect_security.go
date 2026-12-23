@@ -3,6 +3,7 @@ package metrics
 import (
 	"bytes"
 	"context"
+	"slices"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
@@ -40,23 +41,23 @@ func processWorkflows(
 	}
 
 	bodies := make([][]byte, len(workflows))
+	unread := make([]bool, len(workflows))
 
 	g, ictx := errgroup.WithContext(gctx)
 
 	g.SetLimit(maxConcurrency)
 	for i, wf := range workflows {
 		g.Go(func() error {
-			return withCall(ictx, sem, func() error {
-				body, fetchErr := c.FileContent(ictx, owner, repo, wf.Path)
-				if fetchErr != nil {
-					if isContextError(fetchErr) {
-						return fetchErr
-					}
-					return nil
-				}
-				bodies[i] = body
-				return nil
+			fetchErr := withCall(ictx, sem, func() error {
+				var e error
+				bodies[i], e = c.FileContent(ictx, owner, repo, wf.Path)
+				return e
 			})
+			if isCancelled(fetchErr) {
+				return fetchErr
+			}
+			unread[i] = isUnread(fetchErr)
+			return nil
 		})
 	}
 	if waitErr := g.Wait(); waitErr != nil {
@@ -73,8 +74,7 @@ func processWorkflows(
 		}
 	}
 
-	if !fetched {
-		return hasCI, false, false, true, nil
-	}
-	return hasCI, usesPRT, true, false, nil
+	incomplete := !fetched || slices.Contains(unread, true)
+	inspected := fetched && (usesPRT || !incomplete)
+	return hasCI, usesPRT, inspected, incomplete, nil
 }

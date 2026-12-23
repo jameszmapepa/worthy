@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Slow GitHub gateway timeouts on individual metrics no longer lose the whole
+  score. Retries stop when time is short, and a metric that runs out of time
+  is marked partial.
+- Workflow safety no longer reports "no risky triggers" when a workflow file
+  could not be read, and issue response time is marked partial when some
+  comments could not be read.
+- A server error that follows "still computing statistics" responses is now
+  retried like any other, instead of failing straight away.
+
 ## [0.3.0] - 2026-09-13
 
 ### Added

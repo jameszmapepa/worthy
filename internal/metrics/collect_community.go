@@ -61,7 +61,35 @@ func medianTTFR(
 	owner, repo string,
 	sem *semaphore.Weighted,
 	issues []github.Issue,
-) (float64, error) {
+) (median float64, complete bool, err error) {
+	sample := commentedIssues(issues)
+	hoursByIssue := make([]float64, len(sample))
+	unread := make([]bool, len(sample))
+
+	g, ictx := errgroup.WithContext(gctx)
+	for i, iss := range sample {
+		g.Go(func() error {
+			var comments []github.Comment
+			fetchErr := withCall(ictx, sem, func() error {
+				var e error
+				comments, e = c.IssueComments(ictx, owner, repo, iss.Number)
+				return e
+			})
+			if isCancelled(fetchErr) {
+				return fetchErr
+			}
+			unread[i] = isUnread(fetchErr)
+			hoursByIssue[i] = firstResponseHours(iss, comments)
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return 0, false, err
+	}
+	return medianOfAnswered(hoursByIssue), !slices.Contains(unread, true), nil
+}
+
+func commentedIssues(issues []github.Issue) []github.Issue {
 	sample := make([]github.Issue, 0, issueSampleCap)
 	for _, iss := range issues {
 		if iss.IsPullRequest() || iss.Comments == 0 {
@@ -72,56 +100,40 @@ func medianTTFR(
 		}
 		sample = append(sample, iss)
 	}
+	return sample
+}
 
-	hoursByIssue := make([]float64, len(sample))
-	for i := range hoursByIssue {
-		hoursByIssue[i] = -1
-	}
+const noResponse = -1
 
-	g, ictx := errgroup.WithContext(gctx)
-	for i, iss := range sample {
-		g.Go(func() error {
-			return withCall(ictx, sem, func() error {
-				comments, err := c.IssueComments(ictx, owner, repo, iss.Number)
-				if err != nil {
-					if isContextError(err) {
-						return err
-					}
-					return nil
-				}
-				for _, cm := range comments {
-					if cm.User.Login == iss.User.Login || isBot(cm.User) {
-						continue
-					}
-					h := cm.CreatedAt.Sub(iss.CreatedAt).Hours()
-					if h >= 0 {
-						hoursByIssue[i] = h
-					}
-					break
-				}
-				return nil
-			})
-		})
+func firstResponseHours(iss github.Issue, comments []github.Comment) float64 {
+	for _, cm := range comments {
+		if cm.User.Login == iss.User.Login || isBot(cm.User) {
+			continue
+		}
+		if h := cm.CreatedAt.Sub(iss.CreatedAt).Hours(); h >= 0 {
+			return h
+		}
+		return noResponse
 	}
-	if err := g.Wait(); err != nil {
-		return 0, err
-	}
+	return noResponse
+}
 
-	hours := make([]float64, 0, len(sample))
+func medianOfAnswered(hoursByIssue []float64) float64 {
+	hours := make([]float64, 0, len(hoursByIssue))
 	for _, h := range hoursByIssue {
 		if h >= 0 {
 			hours = append(hours, h)
 		}
 	}
 	if len(hours) == 0 {
-		return 0, nil
+		return 0
 	}
 	slices.Sort(hours)
 	mid := len(hours) / 2
 	if len(hours)%2 == 0 {
-		return (hours[mid-1] + hours[mid]) / 2, nil
+		return (hours[mid-1] + hours[mid]) / 2
 	}
-	return hours[mid], nil
+	return hours[mid]
 }
 
 var staleOpenPRNewcomerAssocs = map[string]bool{
